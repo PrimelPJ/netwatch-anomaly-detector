@@ -87,23 +87,26 @@ struct FlowState {
     double    payload_entropy= 0.0;  ///< Exponentially weighted entropy
 
     void update_iat(TimePoint now) {
-        if (packet_count > 0) {
+        ++packet_count;
+        if (packet_count == 1) {
+            first_seen = now;
+        } else {
             int64_t iat = std::chrono::duration_cast<Micros>(now - last_seen).count();
             last_iat_us = iat;
-            // Welford's online variance update
-            packet_count++;
+            // Welford's online variance update. There is one inter-arrival
+            // sample for every packet after the first, so n = packet_count - 1.
+            const double n = static_cast<double>(packet_count - 1);
             double delta  = iat - iat_mean_us;
-            iat_mean_us  += delta / static_cast<double>(packet_count);
+            iat_mean_us  += delta / n;
             double delta2 = iat - iat_mean_us;
             iat_m2       += delta * delta2;
-        } else {
-            first_seen = now;
         }
         last_seen = now;
     }
 
     double iat_variance() const noexcept {
-        return packet_count > 1 ? iat_m2 / static_cast<double>(packet_count - 1) : 0.0;
+        // packet_count - 1 samples, so the sample variance divides by packet_count - 2.
+        return packet_count > 2 ? iat_m2 / static_cast<double>(packet_count - 2) : 0.0;
     }
 };
 
