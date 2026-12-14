@@ -308,6 +308,7 @@ private:
 // Entry point
 // ---------------------------------------------------------------------------
 
+#ifndef NETWATCH_NO_MAIN
 static std::atomic<bool> g_running{true};
 
 int main(int argc, char* argv[]) {
@@ -348,3 +349,4 @@ int main(int argc, char* argv[]) {
     analyzer.stop();
     return 0;
 }
+#endif  // NETWATCH_NO_MAIN
