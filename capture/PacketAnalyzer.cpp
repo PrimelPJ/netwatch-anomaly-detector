@@ -129,6 +129,64 @@ static double payload_entropy(const uint8_t* buf, std::size_t len) noexcept {
 }
 
 // ---------------------------------------------------------------------------
+// IPv4 packet parsing
+// ---------------------------------------------------------------------------
+
+struct ParsedPacket {
+    FlowKey        key{};
+    bool           is_tcp  = false;
+    uint8_t        tcp_flags = 0;
+    const uint8_t* payload = nullptr;
+    std::size_t    plen    = 0;
+};
+
+/// Parse an Ethernet + IPv4 + TCP/UDP packet. Every length is checked against
+/// `caplen` before the bytes are read. Returns false for anything that is not
+/// a complete TCP or UDP header (truncated, malformed, non-first fragment).
+static bool parse_packet(const uint8_t* pkt, std::size_t caplen, ParsedPacket& out) noexcept {
+    if (caplen < sizeof(ether_header) + sizeof(iphdr)) return false;
+    const auto* eth = reinterpret_cast<const ether_header*>(pkt);
+    if (ntohs(eth->ether_type) != ETHERTYPE_IP) return false;
+
+    const auto* ip = reinterpret_cast<const iphdr*>(pkt + sizeof(ether_header));
+    if (ip->version != 4 || ip->ihl < 5) return false;
+    const std::size_t ip_len = static_cast<std::size_t>(ip->ihl) * 4;
+    if (caplen < sizeof(ether_header) + ip_len) return false;
+    // Only the first fragment carries the TCP/UDP header.
+    if ((ntohs(ip->frag_off) & IP_OFFMASK) != 0) return false;
+
+    const uint8_t* transport = pkt + sizeof(ether_header) + ip_len;
+    const std::size_t avail  = caplen - (sizeof(ether_header) + ip_len);
+
+    ParsedPacket p;
+    p.key.src_ip = ip->saddr;
+    p.key.dst_ip = ip->daddr;
+    p.key.proto  = ip->protocol;
+
+    if (ip->protocol == IPPROTO_TCP) {
+        if (avail < sizeof(tcphdr)) return false;
+        const auto* tcp = reinterpret_cast<const tcphdr*>(transport);
+        const std::size_t tcp_len = static_cast<std::size_t>(tcp->doff) * 4;
+        if (tcp_len < sizeof(tcphdr) || tcp_len > avail) return false;
+        p.key.src_port = ntohs(tcp->source);
+        p.key.dst_port = ntohs(tcp->dest);
+        p.is_tcp    = true;
+        p.tcp_flags = static_cast<uint8_t>((tcp->syn ? 1 : 0) | (tcp->rst ? 2 : 0) | (tcp->fin ? 4 : 0));
+        p.payload   = transport + tcp_len;
+        p.plen      = avail - tcp_len;
+    } else if (ip->protocol == IPPROTO_UDP) {
+        if (avail < sizeof(udphdr)) return false;
+        const auto* udp = reinterpret_cast<const udphdr*>(transport);
+        p.key.src_port = ntohs(udp->source);
+        p.key.dst_port = ntohs(udp->dest);
+    } else {
+        return false;
+    }
+    out = p;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // PacketAnalyzer
 // ---------------------------------------------------------------------------
 
@@ -237,51 +295,22 @@ private:
         ++pkt_count_;
         const auto now = Clock::now();
 
-        // Minimum Ethernet header
-        if (hdr->caplen < sizeof(ether_header)) return;
-        const auto* eth = reinterpret_cast<const ether_header*>(pkt);
-        if (ntohs(eth->ether_type) != ETHERTYPE_IP) return;
+        ParsedPacket p;
+        if (!parse_packet(pkt, hdr->caplen, p)) return;
 
-        const auto* ip = reinterpret_cast<const iphdr*>(pkt + sizeof(ether_header));
-        if (hdr->caplen < sizeof(ether_header) + sizeof(iphdr)) return;
-
-        FlowKey key{};
-        key.src_ip = ip->saddr;
-        key.dst_ip = ip->daddr;
-        key.proto  = ip->protocol;
-
-        const uint8_t* transport = pkt + sizeof(ether_header) + (ip->ihl * 4);
-        const uint8_t* payload   = nullptr;
-        std::size_t    plen      = 0;
-
-        if (ip->protocol == IPPROTO_TCP) {
-            const auto* tcp = reinterpret_cast<const tcphdr*>(transport);
-            key.src_port = ntohs(tcp->source);
-            key.dst_port = ntohs(tcp->dest);
-            payload = transport + tcp->doff * 4;
-            plen    = hdr->caplen - (payload - pkt);
-
-            std::lock_guard lock(mu_);
-            auto& flow = flows_[key];
-            flow.update_iat(now);
-            flow.byte_count += hdr->len;
-            if (tcp->syn) ++flow.syn_count;
-            if (tcp->rst) ++flow.rst_count;
-            if (tcp->fin) ++flow.fin_count;
-            if (plen > 0) {
-                double ep = payload_entropy(payload, std::min(plen, std::size_t{256}));
+        std::lock_guard lock(mu_);
+        auto& flow = flows_[p.key];
+        flow.update_iat(now);
+        flow.byte_count += hdr->len;
+        if (p.is_tcp) {
+            if (p.tcp_flags & 1) ++flow.syn_count;
+            if (p.tcp_flags & 2) ++flow.rst_count;
+            if (p.tcp_flags & 4) ++flow.fin_count;
+            if (p.plen > 0) {
+                double ep = payload_entropy(p.payload, std::min(p.plen, std::size_t{256}));
                 // Exponential moving average of entropy
                 flow.payload_entropy = 0.9 * flow.payload_entropy + 0.1 * ep;
             }
-        } else if (ip->protocol == IPPROTO_UDP) {
-            const auto* udp = reinterpret_cast<const udphdr*>(transport);
-            key.src_port = ntohs(udp->source);
-            key.dst_port = ntohs(udp->dest);
-
-            std::lock_guard lock(mu_);
-            auto& flow = flows_[key];
-            flow.update_iat(now);
-            flow.byte_count += hdr->len;
         }
     }
 
