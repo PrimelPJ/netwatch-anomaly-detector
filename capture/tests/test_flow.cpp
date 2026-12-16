@@ -156,7 +156,9 @@ static void test_flow_table_stops_growing_at_max_flows() {
     feed(a, make_flow_pkt(1000));
     CHECK(a.flow_count() == 2);
     CHECK(a.dropped_flow_packets() == 2);
-    CHECK(a.flows_.begin()->second.packet_count >= 1);
+    uint64_t tracked_packets = 0;
+    for (const auto& kv : a.flows_) tracked_packets += kv.second.packet_count;
+    CHECK(tracked_packets == 3);  // 1000, 1001, then 1000 again
 }
 
 int main() {

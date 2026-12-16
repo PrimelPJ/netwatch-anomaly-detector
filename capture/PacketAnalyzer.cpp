@@ -302,7 +302,18 @@ private:
         if (!parse_packet(pkt, hdr->caplen, p)) return;
 
         std::lock_guard lock(mu_);
-        auto& flow = flows_[p.key];
+        // Keep the table bounded: once it is full, only packets for flows we
+        // already track are counted. Otherwise a flood of new five-tuples
+        // could use up all memory.
+        auto it = flows_.find(p.key);
+        if (it == flows_.end()) {
+            if (flows_.size() >= cfg_.max_flows) {
+                ++dropped_flow_pkts_;
+                return;
+            }
+            it = flows_.emplace(p.key, FlowState{}).first;
+        }
+        auto& flow = it->second;
         flow.update_iat(now);
         flow.byte_count += hdr->len;
         if (p.is_tcp) {
