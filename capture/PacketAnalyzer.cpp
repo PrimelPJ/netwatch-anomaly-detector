@@ -214,21 +214,26 @@ public:
 
     bool start() {
         char errbuf[PCAP_ERRBUF_SIZE];
-        handle_ = pcap_open_live(
-            cfg_.interface.c_str(),
-            cfg_.snaplen,
-            /*promisc=*/1,
-            cfg_.timeout_ms,
-            errbuf
-        );
-
+        // The buffer size can only be set before the handle is activated, so
+        // we cannot use pcap_open_live() (it activates straight away).
+        handle_ = pcap_create(cfg_.interface.c_str(), errbuf);
         if (!handle_) {
-            std::cerr << "[pcap] open_live failed: " << errbuf << "\n";
+            std::cerr << "[pcap] create failed: " << errbuf << "\n";
             return false;
         }
-
+        pcap_set_snaplen(handle_, cfg_.snaplen);
+        pcap_set_promisc(handle_, 1);
+        pcap_set_timeout(handle_, cfg_.timeout_ms);
         if (pcap_set_buffer_size(handle_, cfg_.pcap_buffer_size_mb * 1024 * 1024) != 0) {
             std::cerr << "[pcap] set_buffer_size warning: " << pcap_geterr(handle_) << "\n";
+        }
+        const int rc = pcap_activate(handle_);
+        if (rc < 0) {
+            std::cerr << "[pcap] activate failed: " << pcap_statustostr(rc) << " "
+                      << pcap_geterr(handle_) << "\n";
+            pcap_close(handle_);
+            handle_ = nullptr;
+            return false;
         }
 
         // Apply BPF filter if specified
