@@ -127,6 +127,38 @@ static void test_single_packet_has_no_gap_stats() {
     CHECK(near(f.iat_variance(), 0.0));
 }
 
+// Build a packet like make_tcp but with its own source port, so each one is a new flow.
+static std::vector<uint8_t> make_flow_pkt(uint16_t src_port) {
+    auto b = make_tcp(5, 5, 0);
+    auto* tcp = reinterpret_cast<tcphdr*>(b.data() + sizeof(ether_header) + 20);
+    tcp->source = htons(src_port);
+    return b;
+}
+
+static void feed(PacketAnalyzer& a, const std::vector<uint8_t>& pkt) {
+    pcap_pkthdr hdr{};
+    hdr.caplen = static_cast<bpf_u_int32>(pkt.size());
+    hdr.len    = static_cast<bpf_u_int32>(pkt.size());
+    a.process_packet(&hdr, pkt.data());
+}
+
+static void test_flow_table_stops_growing_at_max_flows() {
+    PacketAnalyzer::Config cfg;
+    cfg.max_flows = 2;
+    PacketAnalyzer a{cfg};
+    feed(a, make_flow_pkt(1000));
+    feed(a, make_flow_pkt(1001));
+    feed(a, make_flow_pkt(1002));  // third flow does not fit
+    feed(a, make_flow_pkt(1003));
+    CHECK(a.flow_count() == 2);
+    CHECK(a.dropped_flow_packets() == 2);
+    // A flow that is already tracked keeps counting even when the table is full.
+    feed(a, make_flow_pkt(1000));
+    CHECK(a.flow_count() == 2);
+    CHECK(a.dropped_flow_packets() == 2);
+    CHECK(a.flows_.begin()->second.packet_count >= 1);
+}
+
 int main() {
     test_valid_tcp_packet_makes_one_flow();
     test_truncated_packets_are_dropped();
@@ -134,6 +166,7 @@ int main() {
     test_non_first_fragment_is_dropped();
     test_update_iat_counts_packets_and_gaps();
     test_single_packet_has_no_gap_stats();
+    test_flow_table_stops_growing_at_max_flows();
     if (failures == 0) std::puts("all tests passed");
     return failures == 0 ? 0 : 1;
 }
