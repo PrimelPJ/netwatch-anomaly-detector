@@ -263,6 +263,8 @@ public:
     }
 
     uint64_t packet_count() const noexcept { return pkt_count_.load(); }
+    /// Packets skipped because they belonged to a new flow and the table was full.
+    uint64_t dropped_flow_packets() const noexcept { return dropped_flow_pkts_.load(); }
     std::size_t flow_count() const {
         std::lock_guard lock(mu_);
         return flows_.size();
@@ -273,6 +275,7 @@ private:
     pcap_t*       handle_  = nullptr;
     std::atomic<bool> running_;
     std::atomic<uint64_t> pkt_count_{0};
+    std::atomic<uint64_t> dropped_flow_pkts_{0};
     std::thread   capture_thread_;
     std::thread   gc_thread_;
     mutable std::mutex mu_;
