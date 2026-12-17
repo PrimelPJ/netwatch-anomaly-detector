@@ -151,7 +151,7 @@ public class Coordinator {
         }
 
         void ingest(String flowGroup, Map<String, Double> features) {
-            buckets.computeIfAbsent(flowGroup, _ -> Collections.synchronizedList(new ArrayList<>()))
+            buckets.computeIfAbsent(flowGroup, group -> Collections.synchronizedList(new ArrayList<>()))
                    .add(features);
         }
 
@@ -226,7 +226,7 @@ public class Coordinator {
      * Baseline initialized to a reasonable default; R module recalibrates.
      */
     private CusumDetector getDetector(String flowGroup) {
-        return detectors.computeIfAbsent(flowGroup, _ ->
+        return detectors.computeIfAbsent(flowGroup, group ->
             new CusumDetector(
                 /*baseline=*/1000.0,
                 config.defaultCusumK(),
