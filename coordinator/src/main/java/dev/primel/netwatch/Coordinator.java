@@ -101,8 +101,8 @@ public class Coordinator {
     // ---------------------------------------------------------------------------
 
     static class CusumDetector {
-        private final double k;   // Slack: typically (mu_1 - mu_0) / 2 * sigma
-        private final double h;   // Decision threshold
+        private double k;         // Slack: typically (mu_1 - mu_0) / 2 * sigma
+        private double h;         // Decision threshold
         private double s = 0.0;   // Accumulator
         private double baseline;  // mu_0 — estimated from historical telemetry
 
@@ -129,7 +129,8 @@ public class Coordinator {
 
         void recalibrate(double newBaseline, double newK, double newH) {
             this.baseline = newBaseline;
-            this.k = newK;  // Note: k/h are final in record — using mutable class here
+            this.k = newK;
+            this.h = newH;
         }
     }
 
